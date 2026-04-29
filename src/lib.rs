@@ -1,5 +1,5 @@
 use concrete_syntax::{ParseError, parse};
-use elaboration::{ElaborationError, IdentifierError, evaluate, infer, quote, to_core, Context, Term};
+use elaboration::{ElaborationError, IdentifierError, evaluate, infer, quote, to_core, Ctx, Term};
 use thiserror::Error;
 use abstract_syntax::abstract_parse;
 use lexing::lex;
@@ -24,10 +24,10 @@ pub enum LanguageError {
 }
 
 pub fn compile_default(s: &str) -> Result<Term, LanguageError> {
-    let ctx = &mut Context::empty();
+    let ctx = &mut Ctx::empty();
     let env = &mut ctx.global_environment();
     let s = to_core(ctx, abstract_parse(parse(&mut lex(s))?))?;
     let (s, _) = infer(ctx, env, s)?;
-    let s = evaluate(ctx, env, s)?;
+    let s = evaluate(ctx, env, s)?.value;
     Ok(quote(ctx, env, s)?)
 }

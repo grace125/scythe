@@ -1,12 +1,9 @@
 use super::*;
 
-pub fn check(ctx: &mut Context, env: &mut Environment, t: Term, mut ty: Value) -> Result<Term, ElaborationError> {
+pub fn check(ctx: &mut Ctx, env: &mut Env, t: Term, mut ty: Value) -> Result<Term, ElaborationError> {
     env.update_hole(&mut ty)?;
     if let Value::Hole(_) = ty {
-        dbg!("b");
         let (t, mut t_type) = infer(ctx, env, t)?;
-        dbg!(&t_type);
-        dbg!("c");
         unify(ctx, env, &mut t_type, &mut ty)?;
         return Ok(t)
     }
@@ -25,46 +22,19 @@ pub fn check(ctx: &mut Context, env: &mut Environment, t: Term, mut ty: Value) -
         },
         // Term::Hole(..) => todo!(),
         Term::Let(..) => todo!(),
-        Term::Func(patt, body) => {
-            let g = GenericValue::new();
-            let Value::FuncType(mut term_env, func_patt, func_arg_type, body_type) = ty else {
+        Term::Func(func) => {
+            let Value::FuncType(func_type) = ty else {
                 todo!() // TODO: Improve error
             };
 
-            term_env.start_scope();
-            
-            check_and_bind(ctx, env, func_patt, g.into(), *func_arg_type.clone())?;
-            let body_type = evaluate(ctx, &mut term_env, *body_type)?;
-
-            term_env.end_scope();
-
-            env.start_scope();
-
-            check_and_bind(ctx, env, patt.clone(), g.into(), *func_arg_type)?;
-            let body = check(ctx, env, *body, body_type)?;
-
-            env.end_scope();
-
-            Ok(Term::Func(patt, Box::new(body)))
+            Ok(Term::Func(check_func(ctx, env, func, func_type)?))
         },
-        Term::Tuple(l, r) => { // TODO: test me
-            let g = GenericValue::new();
-            let Value::TupleType(patt, l_type, r_type) = ty else {
+        Term::Tuple(tuple) => {
+            let Value::TupleType(tuple_type) = ty else {
                 todo!() // TODO: improve error
             };
 
-            let l = Box::new(check(ctx, env, *l, *l_type.clone())?);
-
-            env.start_scope();
-
-            check_and_bind(ctx, env, patt, g.into(), *l_type)?;
-            let r_type = evaluate(ctx, env, *r_type)?;
-
-            let r = Box::new(check(ctx, env, *r, r_type)?);
-
-            env.end_scope();
-
-            Ok(Term::Tuple(l, r))
+            Ok(Term::Tuple(check_tuple(ctx, env, tuple, tuple_type)?))
         },
         Term::Hole(..) |
         Term::Nat |
@@ -86,142 +56,72 @@ pub fn check(ctx: &mut Context, env: &mut Environment, t: Term, mut ty: Value) -
                 unimplemented!() // TODO: generate appropriate error message
             }
         },
+        Term::Annotation(annotation_t) => todo!(),
+        Term::First(first) => todo!(),
+        Term::Second(second) => todo!(),
     }
 }
 
-pub fn infer(ctx: &mut Context, env: &mut Environment, t: Term) -> Result<(Term, Value), ElaborationError> {
+pub fn check_func(ctx: &mut Ctx, env: &mut Env, func: Func<(), Term>, mut func_type: FuncType<Env, Value, Term>) -> Result<Func<(), Term>, ElaborationError> {
+    let g = GenericV::new();
+
+    func_type.env.start_scope();
+    
+    check_and_bind(ctx, env, func_type.pattern, g.into(), *func_type.arg_type.clone())?;
+    let body_type_eval = evaluate(ctx, &mut func_type.env, *func_type.body_type)?;
+
+    func_type.env.end_scope();
+
+    env.start_scope();
+
+    check_and_bind(ctx, env, func.pattern.clone(), g.into(), *func_type.arg_type)?;
+    let body = check(ctx, env, *func.body, body_type_eval.value)?;
+
+    env.end_scope();
+
+    Ok(Func { env: (), pattern: func.pattern, body: Box::new(body) })
+}
+
+// TODO: test me    
+pub fn check_tuple(ctx: &mut Ctx, env: &mut Env, tuple: Tuple<Term, Term>, tuple_type: TupleType<Value, Term>) -> Result<Tuple<Term, Term>, ElaborationError> { 
+    let g = GenericV::new();
+
+    let l = Box::new(check(ctx, env, *tuple.0, *tuple_type.left_type.clone())?);
+
+    env.start_scope();
+
+    check_and_bind(ctx, env, tuple_type.pattern, g.into(), *tuple_type.left_type)?;
+    let r_type_eval = evaluate(ctx, env, *tuple_type.right_type)?;
+
+    let r = Box::new(check(ctx, env, *tuple.1, r_type_eval.value)?);
+
+    env.end_scope();
+
+    Ok(Tuple(l, r))
+}
+
+pub fn infer(ctx: &mut Ctx, env: &mut Env, t: Term) -> Result<(Term, Value), ElaborationError> {
     dbg!("aaa");
     match t {
-        Term::Generic(x) => {
-            match env.get_binding(x).and_then(|g| env.get_substitution(g)) {
-                Some(v) => {
-                    let q = quote(ctx, env, v)?;
-                    infer(ctx, env, q)
-                },
-                None => Ok((x.into(), ctx.try_get_type(x)?))
-            }
-        },
-        Term::Hole(h) => todo!(),
-        Term::Let(patt, bindee, rest) => {
-            dbg!("1");
-            // dbg!(&patt);
-            let (patt_type, _) = infer_holed_pattern(ctx, env, patt)?;
-            // dbg!(&patt_type);
-            // dbg!(&bindee);
-            // dbg!(&rest);
-            check(ctx, env, *bindee, patt_type)?;
-            dbg!("3");
-            
-            infer(ctx, env, *rest)
-        },
-        Term::ExternalFunc(ext_func) => {
-            let ty = Value::FuncType(
-                env.clone_for_closure(), 
-                ext_func.pattern.clone(), 
-                ext_func.arg_type.clone(), 
-                ext_func.body_type.clone()
-            );
-            Ok((Term::ExternalFunc(ext_func), ty))
-        },
-        Term::Func(arg, body) => {
-            env.start_scope();
+        Term::Generic(x) => infer_generic(ctx, env, x),
+        Term::Hole(_h) => todo!(),
+        Term::Let(term) => infer_let(ctx, env, term),
+        
+        Term::Func(term) => infer_func(ctx, env, term)
+            .map(|(f, f_type)| (Term::Func(f), Value::FuncType(f_type))),
+        Term::Call(call) => infer_call(ctx, env, call)
+            .map(|(f, f_type)| (Term::Call(f), f_type)),
+        Term::FuncType(f_type) => infer_func_type(ctx, env, f_type)
+            .map(|term| (Term::FuncType(term), Value::Type)),
 
-            // TODO: add custom error message if pattern can't be inferred
-            let arg_type = infer_pattern(ctx, env, arg.clone())?;
+        Term::ExternalFunc(f) => infer_external_func(ctx, env, f)
+            .map(|(f, f_type)| (Term::ExternalFunc(f), Value::FuncType(f_type))),
 
-            let g = GenericValue::new().into();
+        Term::Tuple(tup) => infer_tuple(ctx, env, tup)
+            .map(|(t, t_type)| (Term::Tuple(t), Value::TupleType(t_type))),
+        Term::TupleType(t_type) => infer_tuple_type(ctx, env, t_type)
+            .map(|term| (Term::TupleType(term), Value::Type)),
 
-            check_and_bind(ctx, env, arg.clone(), g, arg_type.clone())?;
-
-            let (body, body_type) = infer(ctx, env, *body)?;
-
-            let body_type = quote(ctx, env, body_type)?;
-
-            env.end_scope();
-
-            Ok((
-                Term::Func(arg.clone(), Box::new(body)), 
-                Value::FuncType(env.clone_for_closure(), arg, Box::new(arg_type), Box::new(body_type))
-            ))
-        },
-        Term::Call(f, x) => {
-            env.start_scope(); // TODO: is this necessary?
-            
-            let (f, f_type) = infer(ctx, env, *f)?;
-            
-            let Value::FuncType(mut ft_env, ft_patt, ft_arg_type, ft_body_type) = f_type else { 
-                todo!() // TODO: Improve error
-            };
-
-            let x = check(ctx, env, *x, *ft_arg_type.clone())?;
-
-            let v = evaluate(ctx, env, x.clone())?;
-
-            ft_env.start_scope();
-
-            let g = GenericValue::new();
-            ft_env.insert_substitution(g, v);
-            
-
-            check_and_bind(ctx, &mut ft_env, ft_patt, g.into(), *ft_arg_type)?;
-
-            let ft_body_type = evaluate(ctx, &mut ft_env, *ft_body_type)?;
-
-            ft_env.end_scope();
-            env.end_scope();
-
-            Ok((
-                Term::Call(Box::new(f), Box::new(x)),
-                ft_body_type
-            ))
-        },
-        Term::FuncType(type_patt, arg_type, body_type) => {
-            let g = GenericValue::new();
-
-            env.start_scope();
-            ctx.start_scope();
-
-            // TODO: simplify
-            
-            let arg_type = check(ctx, env, *arg_type, Value::Type)?;
-            let arg_type_value = evaluate(ctx, env, arg_type.clone())?;
-
-            check_and_bind(ctx, env, type_patt.clone(), g.into(), arg_type_value)?;
-            let body_type = check(ctx, env, *body_type, Value::Type)?;
-            let pi = Term::FuncType(type_patt, Box::new(arg_type), Box::new(body_type));
-
-            ctx.end_scope();
-            env.end_scope();
-
-            Ok((pi, Value::Type))
-        },
-        Term::TupleType(patt, l_type, r_type) => {
-            let g = GenericValue::new();
-
-            let l_type = check(ctx, env, *l_type, Value::Type)?;
-            let l_type_value = evaluate(ctx, env, l_type.clone())?;
-            
-            env.start_scope();
-
-            check_and_bind(ctx, env, patt.clone(), g.into(), l_type_value)?;
-            let r_type = check(ctx, env, *r_type, Value::Type)?;
-            let sigma = Term::TupleType(patt, Box::new(l_type), Box::new(r_type));
-
-            env.end_scope();
-
-            Ok((sigma, Value::Type))
-        },
-        Term::Tuple(l, r) => {
-
-            let (l, l_type) = infer(ctx, env, *l)?;
-            let (r, r_type) = infer(ctx, env, *r)?;
-            let r_type = quote(ctx, env, r_type)?;
-
-            Ok((
-                Term::Tuple(Box::new(l), Box::new(r)),
-                Value::TupleType(Pattern::blank(), Box::new(l_type), Box::new(r_type))
-            ))
-        },
         Term::NatNum(n) => Ok((Term::NatNum(n), Value::Nat)),
         Term::StrLiteral(s) => Ok((Term::StrLiteral(s), Value::Str)),
         Term::EmptyTuple => Ok((Term::EmptyTuple, Value::Unit)),
@@ -231,7 +131,157 @@ pub fn infer(ctx: &mut Context, env: &mut Environment, t: Term) -> Result<(Term,
             Term::Str |
             Term::Type
         ) => Ok((ty, Value::Type)),
+        Term::Annotation(_annotation_t) => todo!(),
+        Term::First(_first) => todo!(),
+        Term::Second(_second) => todo!(),
     } 
+}
+
+pub fn infer_generic(ctx: &mut Ctx, env: &mut Env, x: GenericT) -> Result<(Term, Value), ElaborationError> {
+    match env.get_binding(x).and_then(|g| env.get_substitution(g)) {
+        Some(v) => {
+            let q = quote(ctx, env, v)?;
+            infer(ctx, env, q)
+        },
+        None => Ok((Term::Generic(x), ctx.try_get_type(x)?))
+    }
+}
+
+pub fn infer_let(ctx: &mut Ctx, env: &mut Env, term: Let<Term, Term>) -> Result<(Term, Value), ElaborationError> {
+    let (patt_type, _) = infer_holed_pattern(ctx, env, term.pattern)?;
+    check(ctx, env, *term.item, patt_type)?;
+    infer(ctx, env, *term.rest)
+}
+
+pub fn infer_func(ctx: &mut Ctx, env: &mut Env, f: Func<(), Term>) -> Result<(Func<(), Term>, FuncType<Env, Value, Term>), ElaborationError> {
+    env.start_scope();
+
+    // TODO: add custom error message if pattern can't be inferred
+    let arg_type = infer_pattern(ctx, env, f.pattern.clone())?;
+
+    let g = GenericV::new().into();
+
+    check_and_bind(ctx, env, f.pattern.clone(), g, arg_type.clone())?;
+
+    let (body, body_type) = infer(ctx, env, *f.body)?;
+
+    let body_type = quote(ctx, env, body_type)?;
+
+    env.end_scope();
+
+    let func = Func {
+        env: (),
+        pattern: f.pattern.clone(), 
+        body: Box::new(body)
+    };
+    let func_type = FuncType {
+        env: env.clone_for_closure(),
+        pattern: f.pattern,
+        arg_type: Box::new(arg_type),
+        body_type: Box::new(body_type),
+    };
+
+    Ok((func, func_type))
+}
+
+pub fn infer_call(ctx: &mut Ctx, env: &mut Env, call: Call<Box<Term>, Term>) -> Result<(Call<Box<Term>, Term>, Value), ElaborationError> {
+    env.start_scope(); // TODO: is this necessary?
+
+    // TODO: remove this check
+    let Term::Func(f) = *call.f else {
+        todo!() // TODO: make error better
+    };
+    
+    let (f, mut f_type) = infer_func(ctx, env, f)?;
+
+    let x = check(ctx, env, *call.arg, *f_type.arg_type.clone())?;
+
+    let v_eval = evaluate(ctx, env, x.clone())?;
+
+    f_type.env.start_scope();
+
+    let g = GenericV::new();
+    f_type.env.insert_substitution(g, v_eval.value);
+    
+
+    check_and_bind(ctx, &mut f_type.env, f_type.pattern, g.into(), *f_type.arg_type)?;
+
+    let ft_body_type = evaluate(ctx, &mut f_type.env, *f_type.body_type)?;
+
+    f_type.env.end_scope();
+
+    env.end_scope();
+
+    Ok((
+        Call { f: Box::new(f.into()), arg: Box::new(x) },
+        ft_body_type.value
+    ))
+}
+
+pub fn infer_func_type(ctx: &mut Ctx, env: &mut Env, f_type: FuncType<(), Term, Term>) -> Result<FuncType<(), Term, Term>, ElaborationError> {
+    let g = GenericV::new();
+
+    env.start_scope();
+    ctx.start_scope();
+
+    // TODO: simplify
+    
+    let arg_type = check(ctx, env, *f_type.arg_type, Value::Type)?;
+    let arg_type_eval = evaluate(ctx, env, arg_type.clone())?;
+
+    check_and_bind(ctx, env, f_type.pattern.clone(), g.into(), arg_type_eval.value)?;
+    let body_type = check(ctx, env, *f_type.body_type, Value::Type)?;
+
+    let pi = FuncType { env: (), pattern: f_type.pattern, arg_type: Box::new(arg_type), body_type: Box::new(body_type) };
+
+    ctx.end_scope();
+    env.end_scope();
+
+    Ok(pi)
+}
+
+pub fn infer_external_func(_ctx: &mut Ctx, _env: &mut Env, _f: ExternalFunction) -> Result<(ExternalFunction, FuncType<Env, Value, Term>), ElaborationError> {
+    todo!()
+}
+
+pub fn infer_call_external(_ctx: &mut Ctx, _env: &mut Env, _call: Call<ExternalFunction, Term>) -> Result<(Call<ExternalFunction, Term>, FuncType<Env, Value, Term>), ElaborationError> {
+    todo!()
+}
+
+pub fn infer_tuple(ctx: &mut Ctx, env: &mut Env, tup: Tuple<Term, Term>) -> Result<(Tuple<Term, Term>, TupleType<Value, Term>), ElaborationError> {
+    let (l, l_type) = infer(ctx, env, *tup.0)?;
+    let (r, r_type) = infer(ctx, env, *tup.1)?;
+    let r_type = quote(ctx, env, r_type)?;
+
+    Ok((
+        Tuple(Box::new(l), Box::new(r)),
+        TupleType {
+            pattern: Pattern::Ignore,
+            left_type: Box::new(l_type),
+            right_type: Box::new(r_type),
+        }
+    ))
+}
+
+pub fn infer_tuple_type(ctx: &mut Ctx, env: &mut Env, t_type: TupleType<Term, Term>) -> Result<TupleType<Term, Term>, ElaborationError> {
+    let g = GenericV::new();
+
+    let l_type = check(ctx, env, *t_type.left_type, Value::Type)?;
+    let l_type_eval = evaluate(ctx, env, l_type.clone())?;
+    
+    env.start_scope();
+
+    check_and_bind(ctx, env, t_type.pattern.clone(), g.into(), l_type_eval.value)?;
+    let r_type = check(ctx, env, *t_type.right_type, Value::Type)?;
+    let sigma = TupleType { 
+        pattern: t_type.pattern,
+        left_type: Box::new(l_type),
+        right_type: Box::new(r_type)
+    };
+
+    env.end_scope();
+
+    Ok(sigma)
 }
 
 #[cfg(test)]
@@ -239,11 +289,11 @@ pub mod tests {
     use super::{*, super::tests::*};
 
     pub fn surface_check(s: SurfaceTerm, ty: SurfaceTerm) -> Result<Term, ElaborationError> {
-        let mut ctx = Context::empty();
+        let mut ctx = Ctx::empty();
         surface_check_with_context(&mut ctx, s, ty)
     }
 
-    pub fn surface_check_with_context(ctx: &mut Context, s: SurfaceTerm, ty: SurfaceTerm) -> Result<Term, ElaborationError> {
+    pub fn surface_check_with_context(ctx: &mut Ctx, s: SurfaceTerm, ty: SurfaceTerm) -> Result<Term, ElaborationError> {
         let env = &mut ctx.global_environment();
 
         let term_ty = to_core(ctx, ty).unwrap();
@@ -251,10 +301,10 @@ pub mod tests {
 
         let term_ty = evaluate(ctx, env, term_ty).unwrap();
         println!("Checking starts here.");
-        check(ctx, env, term, term_ty)
+        check(ctx, env, term, term_ty.value)
     }
 
-    pub fn surface_infer_with_context(ctx: &mut Context, s: SurfaceTerm) -> Result<(Term, Value), ElaborationError> {
+    pub fn surface_infer_with_context(ctx: &mut Ctx, s: SurfaceTerm) -> Result<(Term, Value), ElaborationError> {
         let env = &mut ctx.global_environment();
 
         let term = to_core(ctx, s).unwrap();
@@ -287,7 +337,7 @@ pub mod tests {
 
     #[test]
     fn infer_func_1() {
-        let ctx = &mut Context::empty();
+        let ctx = &mut Ctx::empty();
         let env = &mut ctx.global_environment();
 
         let (_, mut ty) = surface_infer_with_context(ctx, func(pattern::annot(pattern::var("x"), UNIT), var("x"))).unwrap();
@@ -299,7 +349,7 @@ pub mod tests {
 
     #[test]
     fn infer_empty_tuple() {
-        let ctx = &mut Context::empty();
+        let ctx = &mut Ctx::empty();
         let env = &mut ctx.global_environment();
 
         let (_, mut ty) = surface_infer_with_context(ctx, EMPTY_TUPLE).unwrap();
@@ -309,7 +359,7 @@ pub mod tests {
 
     #[test]
     fn infer_tuple() {
-        let ctx = &mut Context::empty();
+        let ctx = &mut Ctx::empty();
         let env = &mut ctx.global_environment();
 
         let (_, mut ty) = surface_infer_with_context(ctx, tuple(EMPTY_TUPLE, nat(0u32))).unwrap();
@@ -317,6 +367,6 @@ pub mod tests {
         let ty2 = to_core(ctx, tuple_type(pattern::IGNORE, UNIT, NAT)).unwrap();
         let mut ty2 = evaluate(ctx, env, ty2).unwrap();
 
-        assert!(equal(ctx, env, &mut ty, &mut ty2));
+        assert!(equal(ctx, env, &mut ty, &mut ty2.value));
     }
 }

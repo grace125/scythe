@@ -26,7 +26,9 @@ impl Debug for ExternalFunctionId {
 #[derive(Clone)]
 pub struct ExternalFunction {
     pub(crate) id: ExternalFunctionId,
+    // TODO: make all of this a FuncType
     pub(crate) pattern: Pattern,
+    // TODO: should this be a term?
     pub(crate) arg_type: Box<Value>,
     pub(crate) body_type: Box<Term>,
     pub(crate) func: Box<dyn ScytheFunction>

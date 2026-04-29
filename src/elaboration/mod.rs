@@ -1,4 +1,4 @@
-mod generic;
+
 mod surface;
 mod environment;
 mod evaluation;
@@ -7,7 +7,9 @@ mod pattern_matching;
 mod external_function;
 mod unification;
 
-pub use generic::*;
+use std::sync::atomic::AtomicU32;
+
+use derive_more::From;
 use num_bigint::BigUint;
 pub use surface::*;
 pub use evaluation::*;
@@ -19,162 +21,219 @@ pub use unification::*;
 
 use self::external_function::ExternalFunction;
 
-
 // XXX: type-check before evaluation
 // XXX: guarantee scopes are sanitary
 // XXX: re-evaluate values properly 
 
-
 #[derive(Clone, Debug)]
-pub struct Pattern(Box<Value>);
-// pub enum Pattern {
-//     Ignore,
+pub enum Pattern {
+    Ignore,
+    EmptyTuple,
+    Binder(GenericT),
+    Annotation(Box<Pattern>, Box<Term>)
+}
+
+// // TODO: use this
+// #[derive(Clone, Debug, From)]
+// pub enum UntypedTerm {
+//     Generic(GenericT),
+
+//     Let(Let<UntypedTerm, UntypedTerm>),
+//     Annotation(AnnotationT),
+
+//     Call(Call<Box<UntypedTerm>, UntypedTerm>),
+
+//     First(First<Box<UntypedTerm>>),
+
+//     Second(Second<Box<UntypedTerm>>),
+
+//     Func(Func<(), UntypedTerm>),
+//     ExternalFunc(ExternalFunction),
+
+//     Tuple(Tuple<UntypedTerm, UntypedTerm>),
+
 //     EmptyTuple,
-//     Generic(GenericTerm),
-//     Annotation(Box<Pattern>, Box<Term>)
+//     NatNum(BigUint),
+//     StrLiteral(String),
+
+//     FuncType(FuncType<(), UntypedTerm, UntypedTerm>),
+//     TupleType(TupleType<UntypedTerm, UntypedTerm>),
+//     Unit,
+//     Nat,
+//     Str,
+    
+//     Type,
 // }
 
-impl Pattern {
-    pub fn blank() -> Pattern {
-        Pattern(Box::new(Value::BlankBinder))
-    }
-}
-
-impl From<Value> for Pattern {
-    fn from(value: Value) -> Self {
-        Pattern(Box::new(value))
-    }
-}
-
 // TODO: add annotations to AST
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, From)]
 pub enum Term {
-    Generic(GenericTerm),
-    Hole(Hole),
+    Let(Let<Term, Term>),
+    Annotation(AnnotationT),
 
-    Call(Box<Term>, Box<Term>),
-    Let(Pattern, Box<Term>, Box<Term>),
-    // First(Box<Term>),
-    // Second(Box<Term>),
+    Call(Call<Box<Term>, Term>),
+    // Call(Call<Func<(), Term>, Term>),
+    // CallExternal(Call<ExternalFunction, Box<Term>>),
+    // CallGeneric(Call<GenericT, Term>),
+    // CallHole(Call<Hole, Term>),
 
-    Func(Pattern, Box<Term>),
+    First(First<Box<Term>>),
+    // FirstGeneric(First<GenericT>),
+    // FirstHole(First<Hole>),
+
+    Second(Second<Box<Term>>),
+    // SecondGeneric(Second<GenericT>),
+    // SecondHole(Second<Hole>),
+
+    Func(Func<(), Term>),
     ExternalFunc(ExternalFunction),
-    Tuple(Box<Term>, Box<Term>),
+
+    Tuple(Tuple<Term, Term>),
+
     EmptyTuple,
     NatNum(BigUint),
     StrLiteral(String),
 
-    FuncType(Pattern, Box<Term>, Box<Term>),
-    TupleType(Pattern, Box<Term>, Box<Term>),
+    FuncType(FuncType<(), Term, Term>),
+    TupleType(TupleType<Term, Term>),
     Unit,
     Nat,
     Str,
     
     Type,
+
+    Generic(GenericT),
+    Hole(Hole),
 }
 
-impl From<GenericTerm> for Term {
-    fn from(term: GenericTerm) -> Self {
-        Term::Generic(term)
-    }
-}
-
-// TODO: do this; encourage functionalization
-
-// pub struct FuncTypeTerm {
-//     pub pattern: Pattern,
-//     pub left: Box<Term>,
-//     pub right: Box<Term>
-// }
-
-// pub struct TupleTypeTerm {
-//     pub pattern: Pattern,
-//     pub left: Box<Term>,
-//     pub right: Box<Term>
-// }
-
-// pub struct LetTerm {
-//     pub bindee: Pattern,
-//     pub binder: Box<Term>,
-//     pub rest: Box<Term>
-// }
-
-
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, From)]
 pub enum Value {
+    // Concrete
     Type,
 
-    FuncType(Environment, Pattern, Box<Value>, Box<Term>),
-    TupleType(Pattern, Box<Value>, Box<Term>),
+    FuncType(FuncType<Env, Value, Term>),
+    TupleType(TupleType<Value, Term>),
     Unit,
     Nat,
     Str,
 
-    Func(Environment, Pattern, Box<Term>), 
+    Func(Func<Env, Term>), 
     ExternalFunc(ExternalFunction),
-    Tuple(Box<Value>, Box<Value>),
+    Tuple(Tuple<Value, Value>),
     EmptyTuple, 
     NatNum(BigUint),
     StrLiteral(String),
 
-    Neutral(NeutralValue),
+    Generic(GenericV),
+    Call(Call<Box<Value>, Value>),
 
+    // Hole
     Hole(Hole),
-
-    BlankBinder,
-    Binder(GenericTerm),
-    Annotation(Box<Pattern>, Box<Term>),
 }
 
-impl Value {
-    pub fn is_neutral(&self) -> bool {
-        match self {
-            Value::Neutral(_) => true,
-            _ => false
-        }
-    }
+// #[derive(Clone, Debug, From)]
+// pub enum ConcreteValue {
+//     Type,
 
-    pub fn is_generic_value(&self) -> bool {
-        match self {
-            Value::Neutral(NeutralValue::Generic(_)) => true,
-            _ => false
-        }
-    }
-}
+//     FuncType(FuncType<Env, ConcreteValue, Term>),
+//     TupleType(TupleType<ConcreteValue, Term>),
+//     Unit,
+//     Nat,
+//     Str,
 
-impl From<GenericValue> for Value {
-    fn from(g: GenericValue) -> Self {
-        Value::Neutral(NeutralValue::Generic(g))
-    }
-}
+//     // TODO: why is hole a concrete value?
+//     Hole(Hole),
 
-impl From<NeutralValue> for Value {
-    fn from(n: NeutralValue) -> Self {
-        Value::Neutral(n)
-    }
-}
+//     Func(Func<Env, Term>), 
+//     ExternalFunc(ExternalFunction),
+//     Tuple(Tuple<ConcreteValue, ConcreteValue>),
+//     EmptyTuple, 
+//     NatNum(BigUint),
+//     StrLiteral(String),
+// }
 
-impl From<Hole> for Value {
-    fn from(h: Hole) -> Self {
-        Value::Hole(h)
-    }
+// #[derive(Clone, Debug, From)]
+// pub enum NeutralValue {
+//     NeutralGeneric(GenericV),
+//     NeutralCall(Call<Box<NeutralValue>, Value>),
+//     NeutralLet(Pattern, Box<NeutralValue>, Box<Term>),
+//     NeutralExternalCall(Box<ExternalFunction>, Box<NeutralValue>),
+//     NeutralTuple1(Tuple<Box<NeutralValue>, Box<Value>>),
+//     NeutralTuple2(Box<ConcreteValue>, Box<NeutralValue>),
+//     NeutralTupleType(TupleType<NeutralValue, Term>)
+// }
+
+// #[derive(Clone, Debug, From)]
+// pub enum CategorizedValue {
+//     Concrete(ConcreteValue),
+//     Neutral(NeutralValue),
+//     Hole(Hole),
+// }
+
+#[derive(Clone, Copy, Debug, Hash, Eq, PartialEq)]
+pub struct GenericT(u32);
+
+#[derive(Clone, Copy, Debug, Hash, Eq, PartialEq, Ord, PartialOrd)]
+pub struct Hole(u32);
+
+#[derive(Clone, Debug)]
+pub struct AnnotationT {
+    term: Box<Term>,
+    t_type: Box<Term>,
 }
 
 #[derive(Clone, Debug)]
-pub enum NeutralValue {
-    Generic(GenericValue),
-    Call(Box<NeutralValue>, Box<Value>),
-    Let(Pattern, Box<NeutralValue>, Box<Term>),
-    ExternalCall(Box<ExternalFunction>, Box<NeutralValue>),
-    TupleLeft(Box<NeutralValue>, Box<Value>),
-    /// This value's left element is not neutral
-    TupleRight(Box<Value>, Box<NeutralValue>)
+pub struct Let<Item, Rest> {
+    pub pattern: Pattern,
+    pub item: Box<Item>,
+    pub rest: Box<Rest>
 }
 
-impl From<GenericValue> for NeutralValue {
-    fn from(g: GenericValue) -> Self {
-        NeutralValue::Generic(g)
-    }
+#[derive(Clone, Debug)]
+pub struct Func<E, Body> {
+    env: E,
+    pattern: Pattern,
+    body: Box<Body>
+}
+
+#[derive(Clone, Debug)]
+pub struct Call<F, Arg> {
+    f: F, 
+    arg: Box<Arg>
+}
+
+#[derive(Clone, Debug)]
+pub struct Tuple<T, U>(Box<T>, Box<U>);
+
+#[derive(Clone, Debug)]
+pub struct First<T>(T);
+
+#[derive(Clone, Debug)]
+pub struct Second<T>(T);
+
+#[derive(Clone, Debug)]
+pub struct FuncType<E, Arg, Body> {
+    pub env: E,
+    pub pattern: Pattern,
+    pub arg_type: Box<Arg>,
+    pub body_type: Box<Body>
+}
+
+#[derive(Clone, Debug)]
+pub struct TupleType<Left, Right> {
+    pub pattern: Pattern,
+    pub left_type: Box<Left>,
+    pub right_type: Box<Right>
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct GenericV(u32);
+
+#[derive(Clone, Debug)]
+pub struct TupleTypeV {
+    pattern: Pattern,
+    left_type: Box<Value>,
+    right_type: Box<Term>
 }
 
 #[derive(Clone, Debug, Error)]
@@ -182,17 +241,17 @@ pub enum ElaborationError {
     #[error("Identifier {0} not found")]
     IdentifierNotFound(String),
     #[error("Binding {0:?} not found")]
-    BindingNotFound(GenericTerm),
+    BindingNotFound(GenericT),
     #[error("Unbinding {0:?} not found")]
-    UnbindingNotFound(GenericValue),
+    UnbindingNotFound(GenericV),
     #[error("Hole {0:?} not found")]
     HoleNotFound(Hole),
     #[error("Type {0:?} not found")]
-    TypeNotFound(GenericTerm),
+    TypeNotFound(GenericT),
     #[error("Invalid call")]
     InvalidCall(Value),
     #[error("Can't find type of {0:?}")]
-    CannotFindTypeOf(GenericTerm),
+    CannotFindTypeOf(GenericT),
     #[error("Error binding to {0:?}: expected type {1:?}, found {2:?}")]
     ExpectedTypeFoundType(Pattern, Value, Value),
     #[error("{0}")]
@@ -208,11 +267,38 @@ impl From<UnificationError> for ElaborationError {
     }
 }
 
+static NEW_GENERIC_T: AtomicU32 = AtomicU32::new(0);
+
+impl GenericT {
+    pub fn new() -> GenericT {
+        let id = NEW_GENERIC_T.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        GenericT(id)
+    }
+}
+
+static NEW_GENERIC_V: AtomicU32 = AtomicU32::new(0);
+
+impl GenericV {
+    pub fn new() -> GenericV {
+        let id = NEW_GENERIC_V.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        GenericV(id)
+    }
+}
+
+static NEW_HOLE: AtomicU32 = AtomicU32::new(0);
+
+impl Hole {
+    pub fn new() -> Hole {
+        let id = NEW_HOLE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Hole(id)
+    }
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
 
-    use crate::elaboration::{Term, Context};
+    use crate::elaboration::{Term, Ctx};
 
     use super::{to_core, IdentifierError, SurfacePattern, SurfaceTerm};
 
@@ -264,27 +350,27 @@ pub mod tests {
     }
 
     pub fn core(t: SurfaceTerm) -> Result<Term, IdentifierError> {
-        let mut ctx = Context::empty();
+        let mut ctx = Ctx::empty();
         to_core(&mut ctx, t)
     }
 
     // TODO: determine if this is even correct
-    pub fn term_eq(ctx: &mut Context, l: Term, r: Term) -> bool {
+    pub fn term_eq(ctx: &mut Ctx, l: Term, r: Term) -> bool {
         let mut env = &mut ctx.global_environment();
         let l = evaluate(ctx, &mut env, l);
         let r = evaluate(ctx, &mut env, r);
-        return equal(ctx, &mut env, &mut l.unwrap(), &mut r.unwrap())
+        return equal(ctx, &mut env, &mut l.unwrap().value, &mut r.unwrap().value)
     }
 
     pub fn surface_evaluate(s: SurfaceTerm) -> Result<Value, ElaborationError> {
-        let mut ctx = Context::empty();
+        let mut ctx = Ctx::empty();
         surface_evaluate_with_context(&mut ctx, s)
     }
 
-    pub fn surface_evaluate_with_context(ctx: &mut Context, s: SurfaceTerm) -> Result<Value, ElaborationError> {
+    pub fn surface_evaluate_with_context(ctx: &mut Ctx, s: SurfaceTerm) -> Result<Value, ElaborationError> {
         let mut env = &mut ctx.global_environment();
         let term = to_core(ctx, s).unwrap();
-        evaluate(ctx, &mut env, term)
+        Ok(evaluate(ctx, &mut env, term)?.value)
     }
 }
 

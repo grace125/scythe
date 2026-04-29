@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use num_bigint::BigUint;
 use thiserror::Error;
 
-use crate::elaboration::{Pattern, Context, Term, generic::*};
+use crate::elaboration::*;
 
 use super::Value;
 
@@ -35,12 +35,12 @@ pub enum SurfaceTerm {
 
 #[derive(Default, Debug)]
 struct SurfaceEnvironment {
-    variables: HashMap<String, GenericTerm>,
+    variables: HashMap<String, GenericT>,
     history: Vec<HistoryItem>,
 }
 
 impl SurfaceEnvironment {
-    pub fn from_ctx(ctx: &Context) -> Self {
+    pub fn from_ctx(ctx: &Ctx) -> Self {
         Self {
             variables: ctx.surface_variables.clone(),
             history: Vec::new()
@@ -63,15 +63,15 @@ impl SurfaceEnvironment {
         }
     }
 
-    fn new_variable(&mut self, ctx: &mut Context, id: String) -> GenericTerm {
-        let x = GenericTerm::new();
+    fn new_variable(&mut self, ctx: &mut Ctx, id: String) -> GenericT {
+        let x = GenericT::new();
         let old_var = self.variables.insert(id.clone(), x);
         ctx.ids.insert(x, id.clone());
         self.history.push(HistoryItem::Variable(id, old_var));
         x
     }
 
-    fn get_variable(&mut self, id: String) -> Result<GenericTerm, IdentifierError> {
+    fn get_variable(&mut self, id: String) -> Result<GenericT, IdentifierError> {
         self.variables.get(&id).ok_or(IdentifierError::IdentifierNotFound(id)).cloned()
     }
 }
@@ -79,30 +79,30 @@ impl SurfaceEnvironment {
 #[derive(Clone, Debug)]
 enum HistoryItem {
     Scope,
-    Variable(String, Option<GenericTerm>)
+    Variable(String, Option<GenericT>)
 }
 
-pub fn to_core(ctx: &mut Context, surface: SurfaceTerm) -> Result<Term, IdentifierError> {
+pub fn to_core(ctx: &mut Ctx, surface: SurfaceTerm) -> Result<Term, IdentifierError> {
     let senv = &mut SurfaceEnvironment::from_ctx(ctx);
     to_core_inner(ctx, senv, surface)
 }
 
-fn to_core_inner(ctx: &mut Context, senv: &mut SurfaceEnvironment, surface: SurfaceTerm) -> Result<Term, IdentifierError> {
+fn to_core_inner(ctx: &mut Ctx, senv: &mut SurfaceEnvironment, surface: SurfaceTerm) -> Result<Term, IdentifierError> {
     match surface {
         SurfaceTerm::Generic(id) => {
             let generic_term = senv.get_variable(id)?;
             Ok(generic_term.into())
         },
-        SurfaceTerm::Call(f, x) => {
-            let f = to_core_inner(ctx, senv, *f)?;
-            let x = to_core_inner(ctx, senv, *x)?;
-            Ok(Term::Call(Box::new(f), Box::new(x)))
-        },
+        SurfaceTerm::Call(f, x) => Ok(Call { 
+            f: Box::new(to_core_inner(ctx, senv, *f)?), 
+            arg: Box::new(to_core_inner(ctx, senv, *x)?) 
+        }.into()),
         SurfaceTerm::Let(patt, bind, rest) => {
-            let bind = Box::new(to_core_inner(ctx, senv, *bind)?);
-            let patt = surface_bind_pattern(ctx, senv, patt)?;
-            let rest = Box::new(to_core_inner(ctx, senv, *rest)?);
-            Ok(Term::Let(patt, bind, rest))
+            Ok(Let { 
+                pattern: surface_bind_pattern(ctx, senv, patt)?, 
+                item: Box::new(to_core_inner(ctx, senv, *bind)?), 
+                rest: Box::new(to_core_inner(ctx, senv, *rest)?)
+            }.into())
         },
 
         SurfaceTerm::Func(arg, body) => {
@@ -110,13 +110,17 @@ fn to_core_inner(ctx: &mut Context, senv: &mut SurfaceEnvironment, surface: Surf
             let patt = surface_bind_pattern(ctx, senv, arg)?;
             let body = to_core_inner(ctx, senv, *body)?;
             senv.end_scope();
-            Ok(Term::Func(patt, Box::new(body)))
+            Ok(Func {
+                env: (),
+                pattern: patt,
+                body: Box::new(body)
+            }.into())
         },
         
-        SurfaceTerm::BinaryTuple(l, r) => Ok(Term::Tuple(
-            Box::new(to_core_inner(ctx, senv, *l)?), 
+        SurfaceTerm::BinaryTuple(l, r) => Ok(Tuple(
+            Box::new(to_core_inner(ctx, senv, *l)?),
             Box::new(to_core_inner(ctx, senv, *r)?)
-        )),
+        ).into()),
         SurfaceTerm::EmptyTuple => Ok(Term::EmptyTuple),
         SurfaceTerm::NatNum(n) => Ok(Term::NatNum(n)),
         SurfaceTerm::StrLiteral(s) => Ok(Term::StrLiteral(s)),
@@ -127,39 +131,39 @@ fn to_core_inner(ctx: &mut Context, senv: &mut SurfaceEnvironment, surface: Surf
         SurfaceTerm::FuncType(patt, arg_type, body_type) => {
             let arg_type = Box::new(to_core_inner(ctx, senv, *arg_type)?);
             senv.start_scope();
-            let patt = surface_bind_pattern(ctx, senv, patt)?;
+            let pattern = surface_bind_pattern(ctx, senv, patt)?;
             let body_type = Box::new(to_core_inner(ctx, senv, *body_type)?);
             senv.end_scope();
-            Ok(Term::FuncType(patt, arg_type, body_type))
+            Ok(FuncType { env: (), pattern, arg_type, body_type }.into())
         },
         SurfaceTerm::BinaryTupleType(patt, l_type, r_type) => {
-            let l_type = Box::new(to_core_inner(ctx, senv, *l_type)?);
+            let left_type = Box::new(to_core_inner(ctx, senv, *l_type)?);
             senv.start_scope();
-            let patt = surface_bind_pattern(ctx, senv, patt)?;
-            let r_type = Box::new(to_core_inner(ctx, senv, *r_type)?);
+            let pattern = surface_bind_pattern(ctx, senv, patt)?;
+            let right_type = Box::new(to_core_inner(ctx, senv, *r_type)?);
             senv.end_scope();
-            Ok(Term::TupleType(patt, l_type, r_type))
+            Ok(TupleType { pattern, left_type, right_type }.into())
         }
         SurfaceTerm::Type => Ok(Term::Type),
     }
 }
 
-fn surface_bind_pattern(ctx: &mut Context, senv: &mut SurfaceEnvironment, patt: SurfacePattern) -> Result<Pattern, IdentifierError> {
+fn surface_bind_pattern(ctx: &mut Ctx, senv: &mut SurfaceEnvironment, patt: SurfacePattern) -> Result<Pattern, IdentifierError> {
     match patt {
-        SurfacePattern::Ignore => Ok(Pattern::blank()),
-        SurfacePattern::EmptyTuple => Ok(Pattern(Value::EmptyTuple.into())),
+        SurfacePattern::Ignore => Ok(Pattern::Ignore),
+        SurfacePattern::EmptyTuple => Ok(Pattern::EmptyTuple),
         SurfacePattern::Generic(id) => {
             if ctx.keywords.contains(&id) {
                 Err(IdentifierError::KeywordInPattern(id))
             }
             else {
-                Ok(Pattern(Value::Binder(senv.new_variable(ctx, id)).into()))
+                Ok(Pattern::Binder(senv.new_variable(ctx, id)).into())
             }
             
         },
         SurfacePattern::Annotation(patt_inner, type_id) => {
             let type_term = to_core_inner(ctx, senv, *type_id)?;
-            Ok(Pattern(Value::Annotation(surface_bind_pattern(ctx, senv, *patt_inner)?.into(), type_term.into()).into()))
+            Ok(Pattern::Annotation(surface_bind_pattern(ctx, senv, *patt_inner)?.into(), type_term.into()).into())
         },
     }
 }
@@ -179,7 +183,7 @@ pub mod tests {
 
     #[test]
     fn correct_var_1() {
-        let ctx = &mut Context::empty();
+        let ctx = &mut Ctx::empty();
 
         let term_1 = to_core_inner(ctx, &mut SurfaceEnvironment::default(), func(pattern::var("x"), func(pattern::var("x"), var("x")))).unwrap();
         let term_2 = to_core_inner(ctx, &mut SurfaceEnvironment::default(), func(pattern::var("x"), func(pattern::var("y"), var("y")))).unwrap();
@@ -189,7 +193,7 @@ pub mod tests {
 
     #[test]
     pub fn unit_by_generic() {
-        let ctx = &mut Context::empty();
+        let ctx = &mut Ctx::empty();
         let env = &mut ctx.global_environment();
         let l = &mut surface_evaluate_with_context(ctx, UNIT).unwrap();
         let r = &mut surface_evaluate_with_context(ctx, SurfaceTerm::Generic("Unit".into())).unwrap();
@@ -198,7 +202,7 @@ pub mod tests {
 
     #[test]
     pub fn type_by_generic() {
-        let ctx = &mut Context::empty();
+        let ctx = &mut Ctx::empty();
         let env = &mut ctx.global_environment();
         let l = &mut surface_evaluate_with_context(ctx, TYPE).unwrap();
         let r = &mut surface_evaluate_with_context(ctx, SurfaceTerm::Generic("Type".into())).unwrap();

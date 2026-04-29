@@ -3,12 +3,12 @@ use super::*;
 use std::hash::Hash;
 
 #[derive(Clone, Debug)]
-pub struct Environment {
+pub struct Env {
     depth: usize,
-    bindings:       HashMap<GenericTerm,  Depthed<GenericValue>>,
-    unbindings:     HashMap<GenericValue, Depthed<GenericTerm>>,
-    substitutions:  HashMap<GenericValue, Depthed<Value>>,
-    pub(crate) holes:          HashMap<Hole,         Depthed<Option<Value>>>,
+    bindings: HashMap<GenericT,  Depthed<GenericV>>,
+    unbindings: HashMap<GenericV,  Depthed<GenericT>>,
+    substitutions: HashMap<GenericV,  Depthed<Value>>,
+    pub(crate) holes: HashMap<Hole, Depthed<Option<Value>>>,
     history: History
 }
 
@@ -27,52 +27,52 @@ impl<T: Debug> Debug for Depthed<T> {
     }
 }
 
-impl Environment {
-    pub fn get_binding(&self, x: GenericTerm) -> Option<GenericValue> {
+impl Env {
+    pub fn get_binding(&self, x: GenericT) -> Option<GenericV> {
         self.bindings.get(&x).map(|g| g.item)
     }
 
-    pub fn get_unbinding(&self, g: GenericValue) -> Option<GenericTerm> {
+    pub fn get_unbinding(&self, g: GenericV) -> Option<GenericT> {
         self.unbindings.get(&g).map(|x| x.item)
     }
 
-    pub fn get_substitution(&self, g: GenericValue) -> Option<Value> {
+    pub fn get_substitution(&self, g: GenericV) -> Option<Value> {
         self.substitutions.get(&g).map(|v| v.item.clone())
     }
 
-    pub fn try_get_binding(&self, x: GenericTerm) -> Result<GenericValue, ElaborationError> {
+    pub fn try_get_binding(&self, x: GenericT) -> Result<GenericV, ElaborationError> {
         self.get_binding(x).ok_or(ElaborationError::BindingNotFound(x))
     }
 
-    pub fn try_get_unbinding(&self, g: GenericValue) -> Result<GenericTerm, ElaborationError> {
+    pub fn try_get_unbinding(&self, g: GenericV) -> Result<GenericT, ElaborationError> {
         self.get_unbinding(g).ok_or(ElaborationError::UnbindingNotFound(g))
     }
 
-    pub fn get(&self, x: GenericTerm) -> Option<Value> {
+    pub fn get(&self, x: GenericT) -> Option<Value> {
         let g = self.get_binding(x)?;
         Some(self.get_substitution(g).unwrap_or(g.into()))
     }
 
-    pub fn insert_binding(&mut self, x: GenericTerm, g: GenericValue) {
+    pub fn insert_binding(&mut self, x: GenericT, g: GenericV) {
         let prev_bind_entry = self.bindings.insert(x, Depthed { item: g, depth: self.depth });
         let prev_unbind_entry = self.unbindings.insert(g, Depthed { item: x, depth: self.depth });
         self.history.remember_binding(x, prev_bind_entry, self.depth);
         self.history.remember_unbinding(g, prev_unbind_entry, self.depth);
     }
 
-    pub fn insert_substitution(&mut self, g: GenericValue, v: Value) {
-        debug_assert!(!v.is_generic_value());
+    pub fn insert_substitution(&mut self, g: GenericV, v: Value) {
+        debug_assert!(matches!(v, Value::Generic(_)));
         let prev_entry = self.substitutions.insert(g, Depthed { item: v, depth: self.depth });
         self.history.remember_substitution(g, prev_entry, self.depth)
     }
 
-    pub fn insert(&mut self, x: GenericTerm, v: Value) {
+    pub fn insert(&mut self, x: GenericT, v: Value) {
         match v {
-            Value::Neutral(NeutralValue::Generic(g)) => {
+            Value::Generic(g) => {
                 self.insert_binding(x, g);
             },
             v => {
-                let g = GenericValue::new();
+                let g = GenericV::new();
                 self.insert_binding(x, g);
                 self.insert_substitution(g, v);
             }
@@ -116,7 +116,7 @@ impl Environment {
     }
 
     pub fn clone_for_closure(&mut self) -> Self {
-        Environment {
+        Env {
             depth: self.depth,
             bindings: self.bindings.clone(),
             unbindings: self.unbindings.clone(),
@@ -235,15 +235,15 @@ impl History {
         self.rows.pop().unwrap()
     }
 
-    fn remember_binding(&mut self, x: GenericTerm, g: Option<Depthed<GenericValue>>, depth: usize) {
+    fn remember_binding(&mut self, x: GenericT, g: Option<Depthed<GenericV>>, depth: usize) {
         self.rows[depth - self.start_depth].bindings.insert(x, g);
     }
 
-    fn remember_unbinding(&mut self, g: GenericValue, x: Option<Depthed<GenericTerm>>, depth: usize) {
+    fn remember_unbinding(&mut self, g: GenericV, x: Option<Depthed<GenericT>>, depth: usize) {
         self.rows[depth - self.start_depth].unbindings.insert(g, x);
     }
 
-    fn remember_substitution(&mut self, g: GenericValue, v: Option<Depthed<Value>>, depth: usize) {
+    fn remember_substitution(&mut self, g: GenericV, v: Option<Depthed<Value>>, depth: usize) {
         self.rows[depth - self.start_depth].substitutions.insert(g, v);
     }
 
@@ -255,31 +255,31 @@ impl History {
 
 #[derive(Default, Clone, Debug)]
 struct HistoryRow {
-    bindings: HashMap<GenericTerm, Option<Depthed<GenericValue>>>,
-    unbindings: HashMap<GenericValue, Option<Depthed<GenericTerm>>>,
-    substitutions: HashMap<GenericValue, Option<Depthed<Value>>>,
+    bindings: HashMap<GenericT, Option<Depthed<GenericV>>>,
+    unbindings: HashMap<GenericV, Option<Depthed<GenericT>>>,
+    substitutions: HashMap<GenericV, Option<Depthed<Value>>>,
     holes: HashMap<Hole, Option<Depthed<Option<Value>>>>,
 }
 
 #[derive(Debug)]
-pub struct Context {
+pub struct Ctx {
     depth: usize,
-    types: HashMap<GenericTerm, (Value, usize)>,
-    pub(crate) ids: HashMap<GenericTerm, String>, // TODO: should this be pub?
+    types: HashMap<GenericT, (Value, usize)>,
+    pub(crate) ids: HashMap<GenericT, String>, // TODO: should this be pub?
     history: TypeHistory,
-    global_environment: Environment,
-    pub(crate) surface_variables: HashMap<String, GenericTerm>,
+    global_environment: Env,
+    pub(crate) surface_variables: HashMap<String, GenericT>,
     pub(crate) keywords: HashSet<String> // TODO: add keywords
 }
 
-impl Context {
+impl Ctx {
     pub fn empty() -> Self {
         let mut ctx = Self { 
             depth: 0, 
             types: Default::default(), 
             ids: Default::default(), 
             history: Default::default(), 
-            global_environment: Environment { 
+            global_environment: Env { 
                 depth: 0, 
                 bindings: Default::default(), 
                 unbindings: Default::default(), 
@@ -313,15 +313,15 @@ impl Context {
         ctx
     }
 
-    pub fn get_type(&self, x: GenericTerm) -> Option<Value> {
+    pub fn get_type(&self, x: GenericT) -> Option<Value> {
         self.types.get(&x).cloned().map(|(ty, _)| ty)
     }
 
-    pub fn try_get_type(&self, x: GenericTerm) -> Result<Value, ElaborationError> {
+    pub fn try_get_type(&self, x: GenericT) -> Result<Value, ElaborationError> {
         self.get_type(x).ok_or(ElaborationError::TypeNotFound(x))
     }
 
-    pub fn insert_type(&mut self, x: GenericTerm, ty: Value) {
+    pub fn insert_type(&mut self, x: GenericT, ty: Value) {
         let prev_entry = self.types.insert(x, (ty, self.depth));
         self.history.remember(x, prev_entry, self.depth);
     }
@@ -349,7 +349,7 @@ impl Context {
         }
     }
 
-    pub fn global_environment(&self) -> Environment {
+    pub fn global_environment(&self) -> Env {
         self.global_environment.clone()
     }
 
@@ -359,8 +359,8 @@ impl Context {
     }
 
     pub fn bind(&mut self, id: impl Into<String>, v: Value) -> &mut Self {
-        let x = GenericTerm::new();
-        let g = GenericValue::new();
+        let x = GenericT::new();
+        let g = GenericV::new();
         self.surface_variables.insert(id.into(), x);
         self.global_environment.insert_binding(x, g);
         self.global_environment.insert_substitution(g, v);
@@ -371,21 +371,19 @@ impl Context {
         let Ok(t) = to_core(self, s) else { todo!() /* TODO: improve error */ };
         let Ok(v) = evaluate(self, &mut self.global_environment(), t) else { todo!() /* TODO: improve error */};
         
-        self.bind(id, v)
+        self.bind(id, v.value)
     }
-
-    
 }
 
 fn binary_nat_func(f: fn(BigUint, BigUint) -> BigUint) -> Value { 
     Value::ExternalFunc(ExternalFunction::new(
-        Pattern::blank(), 
-        Value::TupleType(Pattern::blank(), Box::new(Value::Nat), Box::new(Term::Nat)), 
+        Pattern::Ignore, 
+        TupleType { pattern: Pattern::Ignore, left_type: Box::new(Value::Nat), right_type: Box::new(Term::Nat) }.into(), 
         Term::Nat, 
         move |v| {
-            let Value::Tuple(l, r) = v else { unreachable!() };
-            let Value::NatNum(l) = *l else { unreachable!() };
-            let Value::NatNum(r) = *r else { unreachable!() };
+            let Value::Tuple(t) = v else { unreachable!() };
+            let Value::NatNum(l) = *t.0 else { unreachable!() };
+            let Value::NatNum(r) = *t.1 else { unreachable!() };
             Ok(Value::NatNum(f(l, r)))
         }
     ))
@@ -403,7 +401,7 @@ impl Default for TypeHistory {
     }
 }
 
-type TypeHistoryRow = HashMap<GenericTerm, Option<(Value, usize)>>;
+type TypeHistoryRow = HashMap<GenericT, Option<(Value, usize)>>;
 
 impl TypeHistory {
     fn new(start_depth: usize) -> Self {
@@ -418,7 +416,7 @@ impl TypeHistory {
         self.rows.pop().unwrap()
     }
 
-    fn remember(&mut self, x: GenericTerm, t: Option<(Value, usize)>, depth: usize) {
+    fn remember(&mut self, x: GenericT, t: Option<(Value, usize)>, depth: usize) {
         self.rows[depth - self.start_depth].insert(x, t);
     }
 }

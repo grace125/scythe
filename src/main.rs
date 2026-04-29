@@ -5,7 +5,7 @@ fn main() {
     println!("{:?}", compile_default("
         let (x: Str): Nat := 3;
         x
-    ")); 
+    "));
     
     // println!("{:?}", compile_default("
     //     ((x: Nat) => x) 5
